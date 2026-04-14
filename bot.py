@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime
-from pathlib import Path
 from uuid import uuid4
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -16,7 +15,6 @@ from telegram.ext import (
     filters,
 )
 from config import BotConfig
-from scheduled_content import ScheduledContentStore
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +28,6 @@ class NutritionContentBot:
     def __init__(self, config: BotConfig):
         self.config = config
         self.timezone = ZoneInfo(config.timezone)
-        self.store = ScheduledContentStore(
-            Path(__file__).resolve().parent / "data" / "scheduled_posts.json"
-        )
 
         self.application = ApplicationBuilder().token(config.token).build()
         self._register_handlers()
@@ -83,19 +78,6 @@ class NutritionContentBot:
             logger.error(
                 "JobQueue indisponível. Instale python-telegram-bot[job-queue] para habilitar agendamentos."
             )
-            return
-
-        pending = self.store.load()
-        now = datetime.now(self.timezone)
-        for item in pending:
-            try:
-                when = datetime.fromisoformat(item["send_at"]).astimezone(self.timezone)
-                if when > now:
-                    self._schedule_post(item)
-                else:
-                    self.store.remove(item["id"])
-            except Exception as exc:
-                logger.warning("Falha ao restaurar agendamento %s: %s", item, exc)
 
     async def start_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user_id = update.effective_user.id
@@ -315,10 +297,8 @@ class NutritionContentBot:
             "created_by": query.from_user.id,
         }
 
-        self.store.add(payload)
         scheduled = self._schedule_post(payload)
         if not scheduled:
-            self.store.remove(post_id)
             await query.message.reply_text(
                 "Não foi possível agendar agora! Erro no servidor, tente novamente mais tarde."
             )
@@ -384,7 +364,6 @@ class NutritionContentBot:
             )
             return
 
-        self.store.remove(payload["id"])
         logger.info("Vídeo enviado para grupo principal. post_id=%s", payload["id"])
 
     async def send_chat_id(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
